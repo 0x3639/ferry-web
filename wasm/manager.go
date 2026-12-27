@@ -1821,6 +1821,7 @@ func (m *Manager) SetZenonTerms(ctx context.Context, id, self, peer, amount stri
 	}
 	if changed && sw.Zenon.HtlcID != "" {
 		sw.Zenon.Verified = false
+		sw.Zenon.VerifiedHtlcID = ""
 		sw.Zenon.VerifyError = ""
 		sw.Zenon.VerifyPending = false
 		sw.log("the Zenon terms changed, so HTLC %s must be verified again", sw.Zenon.HtlcID)
@@ -1865,6 +1866,11 @@ func (m *Manager) VerifyZenon(ctx context.Context, id, htlcID string) (*Swap, *z
 			}
 		}
 	}
+	existingID := normHtlcID(sw.Zenon.HtlcID)
+	sameID := existingID != "" && sameHtlcID(existingID, htlcID)
+	hasEstablished := existingID != "" && (sw.Zenon.Verified ||
+		(sw.Zenon.VerifiedHtlcID != "" && sameHtlcID(sw.Zenon.VerifiedHtlcID, existingID)) ||
+		sw.Zenon.UnlockHash != "" || sw.Zenon.UnlockSeen)
 	info, err := client.GetHtlcByID(ctx, htlcID)
 	if err != nil {
 		// Only classify a missing entry with WhatHappenedTo when the node
@@ -1946,13 +1952,29 @@ func (m *Manager) VerifyZenon(ctx context.Context, id, htlcID string) (*Swap, *z
 	hashLockMatches := len(sw.SecretHash) == 0 ||
 		strings.EqualFold(info.HashLockHex(), hex.EncodeToString(sw.SecretHash))
 
-	existingID := normHtlcID(sw.Zenon.HtlcID)
+	// Never let a failing candidate overwrite a different HTLC id that already
+	// passed verification (or was unlocked). Without this, a peer sending a
+	// decoy HTLC id over the session after the real one verified could redirect
+	// a participant's public-preimage unlock onto the decoy and strand the real
+	// ZNN.
+	if verr != nil && hasEstablished && !sameID {
+		msg := fmt.Sprintf("refused to replace Zenon HTLC %s with failing candidate %s: %v",
+			existingID, htlcID, verr)
+		if !loggedOnce(sw, msg) {
+			sw.log("%s", msg)
+			if serr := m.Store.Save(sw); serr != nil {
+				return nil, nil, serr
+			}
+		}
+		return sw, info, fmt.Errorf("kept existing Zenon HTLC %s; candidate %s failed verification: %w",
+			existingID, htlcID, verr)
+	}
 
 	// Never let a failing HTLC id overwrite an HTLC this swap already owns
 	// (verified, pending, wallet-published, or unlocked) or attach a bogus id
 	// onto an already-settled swap: otherwise a peer could send a bogus id to
 	// release this swap's claim or hijack an unrelated id via UnlockHash/UnlockSeen.
-	if verr != nil && existingID != htlcID &&
+	if verr != nil && !sameID &&
 		(htlcIDClaimedBy(sw, sw.Zenon.HtlcID) ||
 			sw.Zenon.PublishedByWallet || sw.Zenon.UnlockHash != "" || sw.Zenon.UnlockSeen) {
 		return nil, info, fmt.Errorf("refused HTLC %s (keeping existing Zenon state): %w",
@@ -1961,7 +1983,7 @@ func (m *Manager) VerifyZenon(ctx context.Context, id, htlcID string) (*Swap, *z
 	// If this swap already records an unclaimed HTLC id (for example an
 	// unverified one whose expiry is needed for reclaim), do not let an
 	// unrelated wrong-hashlock HTLC overwrite its observed expiry/amount/error.
-	if !hashLockMatches && existingID != "" && existingID != htlcID {
+	if !hashLockMatches && existingID != "" && !sameID {
 		return nil, info, fmt.Errorf("refused unrelated HTLC %s (keeping existing HTLC %s): %w",
 			htlcID, sw.Zenon.HtlcID, verr)
 	}
@@ -1969,7 +1991,7 @@ func (m *Manager) VerifyZenon(ctx context.Context, id, htlcID string) (*Swap, *z
 	// our own leg that never landed in the contract (GetHtlcByID fails), allow
 	// a fully verified replacement (e.g. created via znn-cli) so a dropped
 	// wallet broadcast does not strand the swap.
-	if existingID != "" && existingID != htlcID {
+	if existingID != "" && !sameID {
 		if sw.Zenon.UnlockHash != "" || sw.Zenon.UnlockSeen {
 			return nil, info, fmt.Errorf("this swap already has Zenon HTLC %s and will not replace it with %s",
 				sw.Zenon.HtlcID, htlcID)
@@ -1998,7 +2020,7 @@ func (m *Manager) VerifyZenon(ctx context.Context, id, htlcID string) (*Swap, *z
 	// refusal that keeps its pending flag (below) is re-read every minute, and
 	// reading "FAILED verification" as news each time would write the same line
 	// into the log until the node came back.
-	repeat := normHtlcID(sw.Zenon.HtlcID) == htlcID &&
+	repeat := sameID &&
 		sw.Zenon.Verified == (verr == nil) &&
 		(verr == nil || sw.Zenon.VerifyError == verr.Error())
 	if !hashLockMatches && verr != nil {
@@ -2047,6 +2069,7 @@ func (m *Manager) VerifyZenon(ctx context.Context, id, htlcID string) (*Swap, *z
 		}
 	} else {
 		sw.Zenon.Verified = true
+		sw.Zenon.VerifiedHtlcID = htlcID
 		sw.Zenon.VerifyError = ""
 		if !repeat {
 			sw.log("Zenon HTLC %s verified: hashlock, parties, amount and expiry all match (it is the %s leg)",
@@ -2177,6 +2200,14 @@ func (m *Manager) FindZenonHtlc(ctx context.Context, id string) (*Swap, *znn.Htl
 	return nil, nil, fmt.Errorf("found %d HTLC%s locked to this swap's hash from %s, and none of "+
 		"them matches the agreed terms -- %s",
 		len(candidates), plural(len(candidates)), creator, strings.Join(rejected, "; "))
+}
+
+// sameHtlcID compares two Zenon HTLC ids case-insensitively after trimming
+// whitespace and any optional "0x" prefix.
+func sameHtlcID(a, b string) bool {
+	na := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(a), "0x"), "0X")
+	nb := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(b), "0x"), "0X")
+	return na != "" && strings.EqualFold(na, nb)
 }
 
 // plural is the "s" on a count, so a message can name one candidate or five

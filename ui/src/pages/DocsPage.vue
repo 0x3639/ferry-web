@@ -455,38 +455,6 @@ const linkClass = 'text-primary underline-offset-4 hover:underline'
             <CardHeader class="pb-2">
               <CardTitle class="text-sm">Receiving BTC, sending ZNN</CardTitle>
             </CardHeader>
-<<<<<<< HEAD
-            <CardContent>
-              <ol class="grid list-decimal gap-2 pl-4 text-sm marker:text-muted-foreground">
-                <li>
-                  Decode their offer and create your swap. The terms it carries are locked — edit
-                  one and Ferry refuses, because two records that disagree are two different swaps
-                  and nothing on either chain would catch it.
-                </li>
-                <li>Send them your pubkey hash. They build and fund the contract.</li>
-                <li>
-                  Paste their contract hex and <strong>audit</strong> it. Ferry refuses it unless it
-                  is genuinely redeemable by your key <em>and</em> its locktime sits on the correct
-                  side of your Zenon leg. This check reaches no node — it works entirely offline.
-                </li>
-                <li>
-                  Create your Zenon HTLC — a button with the Syrius extension, or the printed
-                  command without it. Either way the expiry is the one Ferry computed from the
-                  locktime it just audited.
-                </li>
-                <li>
-                  If you hold the secret, redeem the BTC with it only once the funding covers the
-                  agreed amount, is <strong>confirmed</strong> on Bitcoin, and leaves enough time
-                  before the Bitcoin timelock &mdash; redeeming against an unconfirmed or short
-                  funding, or once the timelock is near or past, publishes your secret while the
-                  sender can still replace or refund the Bitcoin and unlock your Zenon HTLC. Ferry
-                  withholds the Redeem button (and Auto Mode waits) until those checks pass. If you
-                  do not hold the secret, they unlock your Zenon HTLC first: Ferry searches the
-                  chain for the revealed preimage automatically (or you can paste it in) and then
-                  you redeem.
-                </li>
-              </ol>
-=======
             <CardContent class="grid gap-3">
               <div class="grid gap-1.5">
                 <p class="text-xs font-semibold text-muted-foreground">
@@ -503,8 +471,10 @@ const linkClass = 'text-primary underline-offset-4 hover:underline'
                     before paying Bitcoin.
                   </li>
                   <li>
-                    Once their Bitcoin funding arrives and confirms, redeem the BTC with your
-                    secret.
+                    Redeem the BTC with your secret only once their funding covers the agreed
+                    amount, is <strong>confirmed</strong> on Bitcoin, and leaves enough time before
+                    the Bitcoin timelock &mdash; Ferry withholds the Redeem button (and Auto Mode
+                    waits) until those checks pass.
                   </li>
                 </ol>
               </div>
@@ -518,7 +488,7 @@ const linkClass = 'text-primary underline-offset-4 hover:underline'
                     one and Ferry refuses, because two records that disagree are two different swaps
                     and nothing on either chain would catch it.
                   </li>
-                  <li>Send them your pubkey hash. They build and fund the Bitcoin contract.</li>
+                  <li>Send them your pubkey hash. They build and fund the contract.</li>
                   <li>
                     Paste their contract hex and <strong>audit</strong> it. Ferry refuses it unless
                     it is genuinely redeemable by your key <em>and</em> its locktime sits on the
@@ -535,7 +505,6 @@ const linkClass = 'text-primary underline-offset-4 hover:underline'
                   </li>
                 </ol>
               </div>
->>>>>>> fix/participant-btc-funding-gates
             </CardContent>
           </Card>
         </div>
