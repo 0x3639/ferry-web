@@ -430,6 +430,9 @@ func planUnlock(ctx context.Context, mgr *Manager, sw *Swap, from string, allowM
 				"check the HTLC really holds the agreed token, amount and expiry first")
 		}
 	}
+	if mismatch := mgr.checkZenonVerdictChain(ctx, sw); mismatch != "" {
+		return fmt.Errorf("not unlocking: %s", mismatch)
+	}
 	// The stored verdict is as old as the last check, and a record can carry
 	// one from a release with a laxer rule. So the entry is read again now and
 	// checked immediately before the preimage is packed into something a wallet
@@ -447,10 +450,14 @@ func planUnlock(ctx context.Context, mgr *Manager, sw *Swap, from string, allowM
 				htlcID, err)
 		}
 	} else {
-		// Public-preimage participant claim: always enforce live unlockability
-		// and recipient ownership; require explicit confirmation for token or
-		// amount mismatches; waive only time/ordering/verdict/uncheckable
-		// checks and surface each one as a clear warning with Discrepancy=true.
+		// Public-preimage participant claim: always enforce live unlockability,
+		// chain network binding, and recipient ownership; require explicit
+		// confirmation for token or amount mismatches; waive only
+		// time/ordering/verdict/uncheckable checks and surface each one as a
+		// clear warning with Discrepancy=true.
+		if want.ChainMismatch != "" {
+			return fmt.Errorf("not unlocking: %s", want.ChainMismatch)
+		}
 		if !sameHtlcID(info.ID, htlcID) {
 			return fmt.Errorf("the node answered with HTLC %s, not %s", info.ID, htlcID)
 		}
