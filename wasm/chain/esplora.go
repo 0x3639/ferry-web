@@ -42,6 +42,28 @@ import (
 // handle this error explicitly instead of silently receiving 1 sat/vB.
 var ErrNoFeeEstimate = errors.New("no usable fee estimate returned by Bitcoin node")
 
+// HTTPError is returned when the Esplora server responds with a non-2xx HTTP
+// status so callers can distinguish a real 404 (transaction evicted/absent)
+// from transient failures such as 429 or 503.
+type HTTPError struct {
+	Path       string
+	Status     int
+	StatusText string
+	Body       string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("GET %s: %d %s: %s", e.Path, e.Status, e.StatusText, e.Body)
+}
+
+// IsNotFound reports whether err is an HTTP 404 response from the Esplora
+// backend (meaning the node confirmed the resource does not exist, rather than
+// failing due to rate limiting, downtime, or a transport error).
+func IsNotFound(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Status == 404
+}
+
 // Client is an Esplora REST client.
 type Client struct {
 	BaseURL string
@@ -81,10 +103,18 @@ type Vin struct {
 	Sequence     uint32 `json:"sequence"`
 }
 
+// Vout is one output of a transaction as returned by Esplora.
+type Vout struct {
+	ScriptPubKey        string `json:"scriptpubkey"`
+	ScriptPubKeyAddress string `json:"scriptpubkey_address"`
+	Value               int64  `json:"value"`
+}
+
 // Tx is a decoded transaction as returned by Esplora.
 type Tx struct {
 	TxID   string `json:"txid"`
 	Vin    []Vin  `json:"vin"`
+	Vout   []Vout `json:"vout"`
 	Status Status `json:"status"`
 }
 
@@ -108,7 +138,12 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 		return nil, fmt.Errorf("GET %s: %w", path, err)
 	}
 	if !resp.OK() {
-		return nil, fmt.Errorf("GET %s: %d %s: %s", path, resp.Status, resp.StatusText, resp.Text())
+		return nil, &HTTPError{
+			Path:       path,
+			Status:     resp.Status,
+			StatusText: resp.StatusText,
+			Body:       resp.Text(),
+		}
 	}
 	return resp.Body, nil
 }
@@ -166,6 +201,22 @@ func (c *Client) AddressUTXOs(ctx context.Context, addr string) ([]UTXO, error) 
 		}
 	}
 	return utxos, nil
+}
+
+// AddressTxs returns transactions involving addr, including outputs that have
+// already been spent (Esplora /address/:addr/txs).
+func (c *Client) AddressTxs(ctx context.Context, addr string) ([]Tx, error) {
+	var txs []Tx
+	if err := c.getJSON(ctx, "/address/"+url.PathEscape(addr)+"/txs", &txs); err != nil {
+		return nil, err
+	}
+	for i := range txs {
+		if !ValidTxID(txs[i].TxID) {
+			return nil, fmt.Errorf("the node listed a transaction with %q as its txid, which is "+
+				"not a transaction id", txs[i].TxID)
+		}
+	}
+	return txs, nil
 }
 
 // TxStatus reports whether a transaction has been mined, and where.

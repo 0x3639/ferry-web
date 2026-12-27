@@ -310,6 +310,27 @@ func (s *Store) loadRaw(id string) (*Swap, error) {
 	// a page load, a backup import, the wallet gate -- rather than at each of
 	// them.
 	sw.withdrawStaleVerdict()
+	// A swap that already holds a recorded redeemed RedeemTx has published its
+	// secret even if it was saved before SecretPublished existed. Do NOT backfill
+	// when State != StateRedeemed, because a failed pre-broadcast redeem attempt
+	// records RedeemTx for recovery inspection without proving publication.
+	if sw.RedeemTx != nil && sw.State == StateRedeemed {
+		sw.SecretPublished = true
+	}
+	// A swap saved before SpendPending existed whose funding was still
+	// unconfirmed cannot have a confirmed spend yet; keep watching it until
+	// Refresh confirms the spend on chain.
+	if !sw.SpendPending && (sw.State == StateRedeemed || sw.State == StateRefunded) &&
+		sw.Funding != nil && !sw.Funding.Confirmed {
+		sw.SpendPending = true
+		if sw.SpendTxID == "" {
+			if sw.State == StateRedeemed && sw.RedeemTx != nil {
+				sw.SpendTxID = sw.RedeemTx.TxID
+			} else if sw.State == StateRefunded && sw.RefundTx != nil {
+				sw.SpendTxID = sw.RefundTx.TxID
+			}
+		}
+	}
 	return &sw, nil
 }
 
