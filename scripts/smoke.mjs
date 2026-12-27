@@ -855,13 +855,14 @@ ok(
 section('Bitcoin is not funded until the timelock is safe and (for participants) Zenon is verified')
 
 // Participant sending BTC with no Zenon HTLC yet: withheld on the view and
-// refused by btcFundingCheck before opening any wallet.
+// refused by btcFundingCheck before opening any wallet. Use a distinct secret
+// hash (single-use hash guard refuses reusing zenonFirst's hash).
 const partSender = await call('create', {
   role: 'participant',
   leg: 'send',
   amountSats: 400000,
   destAddr: DEST,
-  secretHashHex: zenonFirst.secretHashHex,
+  secretHashHex: '99'.repeat(32),
   counterpartyPkhHex: zenonFirst.key.pkhHex,
   settings: SETTINGS,
 })
