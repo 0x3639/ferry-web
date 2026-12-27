@@ -30,8 +30,13 @@ both are now pinned by tests. Likewise, a secret-revealing Bitcoin redeem (the
 initiator receiving BTC) is now withheld in both the UI and the Go engine until
 the live chain confirms the funding is unspent, covers the agreed amount, has at
 least one confirmation, and leaves at least one hour before the Bitcoin timelock
-(with a live fee estimate). Read that document before trusting the verification
-screen with an amount you care about.
+(with a live fee estimate). Bitcoin funding is likewise gated in both the UI and
+the Go engine (`btcFundingCheck`): a contract's timelock must still leave a safe
+window, and when Bitcoin is the participant's leg the card withholds the payment
+address and send button until the initiator's Zenon HTLC exists, passes
+verification, and passes a live re-check immediately before the wallet opens.
+Read that document before trusting the verification screen with an amount you
+care about.
 
 **A malicious build could steal your coins**, which is true of every program you
 have ever run. What differs for a web page is how you check: for a binary you
