@@ -40,7 +40,7 @@ import Waiting from './Waiting.vue'
 import DataList from './DataList.vue'
 import DataRow from './DataRow.vue'
 import {api, download} from '@/core/api'
-import {btc, sats, stamp, tokenName, until} from '@/core/format'
+import {btc, isZnnToken, sats, stamp, tokenFullName, tokenName, until} from '@/core/format'
 import {nextStep, stage, stagesFor, waitingOnThem} from '@/core/progress'
 import {cliNodeURL, znnCommands} from '@/core/zenon-commands'
 import {useSettings} from '@/core/composables/useSettings'
@@ -306,10 +306,14 @@ const theirMove = computed(() => waitingOnThem(props.swap))
  */
 const settled = computed(() => at.value === 4 && Boolean(props.swap.funding?.confirmed))
 
-/** The trade in one line, from this side. */
+/** Whether this swap's Zenon leg trades a custom ZTS token rather than ZNN. */
+const customZenonToken = computed(() => !isZnnToken(props.swap.zenon?.tokenStandard))
+
+/** The trade in one line, from this side. Shows the full token standard for
+ *  any non-ZNN token so a lookalike prefix/suffix cannot spoof another ZTS. */
 const trade = computed(() => {
   const amount = props.swap.zenon?.amountDisplay
-  const token = tokenName(props.swap.zenon?.tokenStandard)
+  const token = tokenFullName(props.swap.zenon?.tokenStandard)
   const zside = amount ? `${amount} ${token}` : token
   return props.swap.leg === 'send'
     ? {from: sats(props.swap.amountSats), to: zside}
@@ -749,15 +753,24 @@ async function fundWithWallet() {
     // Sign-time gate: checks the Bitcoin timelock live, refuses duplicate
     // sends unless resend was confirmed, and when Bitcoin is the participant's
     // leg, re-reads and re-verifies the initiator's Zenon HTLC right now before
-    // opening UniSat. Pay the address and amount returned by the checked swap
-    // rather than potentially stale component props.
+    // opening UniSat. Then freeze the contract BEFORE opening the wallet prompt
+    // so a peer cannot replace the counterparty pubkey hash and rebuild the
+    // contract while the user is approving the payment in UniSat.
     const check = await api.btcFundingCheck(props.swap.id, settings.value, {
       allowResend: fundAgain.value,
     })
-    const targetAddr = check.swap.contractAddr
-    const targetSats = check.swap.amountSats
-    if (!targetAddr || !targetSats) {
-      throw new Error('The checked swap is missing its contract address or amount.')
+    const frozen = await api.fundingIntent(props.swap.id)
+    const targetAddr = frozen.contractAddr
+    const targetSats = frozen.amountSats
+    if (
+      !targetAddr ||
+      !targetSats ||
+      targetAddr !== check.swap.contractAddr ||
+      targetAddr !== props.swap.contractAddr
+    ) {
+      throw new Error(
+        'The contract address changed before your wallet opened. Reload and check the swap before paying.',
+      )
     }
     const txid = await wallet.send(targetAddr, targetSats)
     funding.value = txid
@@ -928,11 +941,12 @@ async function downloadRecovery() {
          is still there, last, for when you need to name the swap to someone. -->
     <CardHeader class="gap-3">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span class="flex items-center gap-2 text-sm font-semibold">
-          <span class="font-mono tabular-nums">{{ trade.from }}</span>
-          <ArrowRightIcon class="size-3.5 text-muted-foreground" aria-hidden="true" />
-          <span class="font-mono tabular-nums">{{ trade.to }}</span>
+        <span class="flex flex-wrap items-center gap-2 text-sm font-semibold">
+          <span class="font-mono break-all tabular-nums">{{ trade.from }}</span>
+          <ArrowRightIcon class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span class="font-mono break-all tabular-nums">{{ trade.to }}</span>
         </span>
+        <Badge v-if="customZenonToken" variant="warning">custom ZTS</Badge>
         <Badge :variant="stateVariant">{{ swap.state.replace('_', ' ') }}</Badge>
         <Badge v-if="networkMismatch" variant="warning">{{ swap.network }}</Badge>
         <span class="flex-1" />

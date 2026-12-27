@@ -161,6 +161,9 @@ type swapView struct {
 	// FundingBroadcast is a payment already sent to the contract from this
 	// browser. The card uses it to stop offering to send a second one.
 	FundingBroadcast *FundingBroadcast `json:"fundingBroadcast,omitempty"`
+	// FundingIntent is true once a wallet funding prompt has been opened for
+	// this contract, freezing the contract against concurrent replacement.
+	FundingIntent bool `json:"fundingIntent,omitempty"`
 
 	Zenon  ZenonLeg `json:"zenon"`
 	Events []Event  `json:"events"`
@@ -213,6 +216,7 @@ func view(sw *Swap) *swapView {
 		MissingZenonTerms:         sw.MissingZenonTerms(),
 		Funding:                   sw.Funding,
 		FundingBroadcast:          sw.FundingBroadcast,
+		FundingIntent:             sw.FundingIntentAt != nil,
 		RefundTx:                  sw.RefundTx,
 		RedeemTx:                  sw.RedeemTx,
 		SpendTxID:                 sw.SpendTxID,
@@ -426,6 +430,7 @@ func init() {
 		"get":             handleGet,
 		"counterparty":    handleCounterparty,
 		"audit":           handleAudit,
+		"fundingIntent":   handleFundingIntent,
 		"fundingSent":     handleFundingSent,
 		"refresh":         handleRefresh,
 		"redeem":          handleRedeem,
@@ -628,15 +633,39 @@ func handleGet(_ context.Context, a *API, body []byte) (any, error) {
 
 func handleCounterparty(_ context.Context, a *API, body []byte) (any, error) {
 	var req struct {
-		ID     string `json:"id"`
-		PKHHex string `json:"pkhHex"`
+		ID       string `json:"id"`
+		PKHHex   string `json:"pkhHex"`
+		FromPeer bool   `json:"fromPeer,omitempty"`
 	}
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
 	// SetCounterpartyPKH touches no chain and no node, so it needs no settings.
 	mgr := &Manager{Store: a.Store}
-	sw, err := mgr.SetCounterpartyPKH(req.ID, req.PKHHex)
+	var (
+		sw  *Swap
+		err error
+	)
+	if req.FromPeer {
+		sw, err = mgr.SetCounterpartyPKHFromPeer(req.ID, req.PKHHex)
+	} else {
+		sw, err = mgr.SetCounterpartyPKH(req.ID, req.PKHHex)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return view(sw), nil
+}
+
+// handleFundingIntent persists a marker before the page opens a Bitcoin wallet
+// prompt so the contract cannot be replaced while the user is approving it.
+func handleFundingIntent(_ context.Context, a *API, body []byte) (any, error) {
+	var req idReq
+	if err := decode(body, &req); err != nil {
+		return nil, err
+	}
+	mgr := &Manager{Store: a.Store}
+	sw, err := mgr.RecordFundingIntent(req.ID)
 	if err != nil {
 		return nil, err
 	}

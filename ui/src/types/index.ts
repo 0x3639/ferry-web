@@ -84,7 +84,6 @@ export interface ZenonLeg {
   verifiedChainId?: number
   verifiedAnchorHeight?: number
   verifiedAnchorHash?: string
-  verifiedHtlcId?: string
   /**
    * The transaction this browser published to unlock the counterparty's HTLC. An
    * unlock deletes the entry, so afterwards no node can be asked whether this leg
@@ -205,6 +204,7 @@ export interface Swap {
    *  even if the redeem was later evicted or replaced by a pending refund). */
   secretPublished?: boolean
   fundingBroadcast?: FundingBroadcast
+  fundingIntent?: boolean
 
   zenon: ZenonLeg
   events: SwapEvent[]
